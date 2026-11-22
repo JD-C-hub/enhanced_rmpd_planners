@@ -1,219 +1,167 @@
+import math
 import numpy as np
 
-from collections.abc import Generator
-from numpy.typing import ArrayLike
+# from collections.abc import Generator
+# from numpy.typing import ArrayLike
 
 
-def fast_voxel_traversal(
-        ray_origin: ArrayLike,
-        destination: ArrayLike,
-        grid_shape: ArrayLike,
-        # lower_grid_bound: ArrayLike,
-) -> Generator[tuple]:
-    # Assuming that the voxels have the size of units...
+class Ray:
+    def __init__(self, origin, direction):
+        if len(origin) != len(direction):
+            raise ValueError("Ray `origin` and `direction` must have the same dimensions")
 
-    # Cast pertinent parameters to NumPy arrays.
-    ray_origin = np.array(ray_origin)
-    destination = np.array(destination)
-    grid_shape = np.array(grid_shape)
-    # lower_grid_bound = np.array(lower_grid_bound)
+        self.dimensions = len(origin)
+        self.origin = np.array(origin)
+        self.direction = np.array(direction)
 
-    n = len(ray_origin)
-    lower_grid_bound = np.zeros(n)  # Set this to zero until we generalize the function to handle origins outside the grid.
+    @classmethod
+    def from_endpoints(cls, start, end):
+        direction = np.array(end) - np.array(start)
+        return cls(start, direction)
 
-    # If the dimensions of the inputs do not match, raise an error.
-    if (len(destination) != n) or (len(grid_shape) != n) or (len(lower_grid_bound) != n):
-        raise ValueError("Dimensions do not agree: the lengths of the parameters must be the same")
+    def at_param(self, t):
+        return self.origin + (self.direction * t)
 
-    # TODO: Generalize the function to handle origins starting outside the grid.
-    if np.any(ray_origin < 0) or np.any(grid_shape <= ray_origin):
-        raise ValueError("Origin of the ray must start within the grid.")
 
-    current_index = np.zeros(n, dtype=int)
-    step = np.zeros(n, dtype=int)
-    t_max = np.zeros(n, dtype=np.float64)
-    t_delta = np.zeros(n, dtype=np.float64)
+class Grid:
+    def __init__(self, min_bound, max_bound, shape):
+        if not (len(min_bound) == len(max_bound) == len(shape)):
+            raise ValueError("Grid bounds and shape must have the same dimensions.")
 
-    # Parameterize our direction vector so that, when t == 1.0, we have
-    # reached our destination.
-    direction = destination - ray_origin
-    t_final = 1.0
+        self.dimensions = len(min_bound)
+        self.min_bound = np.array(min_bound)
+        self.max_bound = np.array(max_bound)
+        self.shape = np.array(shape)
+        self.size = self.max_bound - self.min_bound
+        self.voxel_size = self.size / self.shape
 
-    # Find the origin of the ray with respect to the lower left of our grid.
-    relative_origin = ray_origin - lower_grid_bound
 
-    # For each dimension of the grid, make the appropriate calculations.
-    for i in range(n):
-        if direction[i] == 0:
-            # If the ray does not change in the direction of dimension `i`, then check if
-            # the `i` coordinate of the ray's origin (and therefore every
-            # other point along the ray) actually lies within the
-            # boundaries of the grid. If not, then we can end our algorithm
-            # early because the ray does not ever intersect the grid.
-            # Otherwise, set our current index at `i` appropriately.
-            if (relative_origin[i] < 0) or (relative_origin[i] > grid_shape[i]):  # If outside the boundaries
-                return  # Stop
+def ray_grid_intersection(ray: Ray, grid: Grid, t0, t1) -> tuple | None:
+    """
+    Returns the two parameter values at which `ray` intersects `grid`.
+    If `ray` does not intersect `grid`, then `None` is returned.
+    """
+    if ray.dimensions != grid.dimensions:
+        raise ValueError("Dimensions of `ray` and `grid` must be the same.")
 
-            current_index[i] = int(np.floor(relative_origin[i]))
+    t_min = None
+    t_max = None
 
+    for i in range(ray.dimensions):
+        if ray.direction[i] >= 0:   # Moving in the positive [i] direction
+            t_i_min = (grid.min_bound[i] - ray.origin[i]) / ray.direction[i]
+            t_i_max = (grid.max_bound[i] - ray.origin[i]) / ray.direction[i]
+        else:                       # Moving in the negative [i] direction
+            t_i_min = (grid.max_bound[i] - ray.origin[i]) / ray.direction[i]
+            t_i_max = (grid.min_bound[i] - ray.origin[i]) / ray.direction[i]
+
+        # For the second and subsequent iterations, check to see if the
+        # ray remains outside the grid and (if not) update t_min and
+        # t_max based on their previous values and the current values
+        # of t_i_min and t_i_max.
+        if (t_min is not None) and (t_max is not None):
+            if (t_min > t_i_max) or (t_max < t_i_min):
+                # The ray does not intersect the grid.
+                return None
+            t_min = max(t_min, t_i_min)
+            t_max = min(t_max, t_i_max)
+        else:
+            t_min = t_i_min
+            t_max = t_i_max
+
+    # If the intersections of the ray with the grid are in fact within
+    # the given limits (`t0`, `t1`) of the parameter (`t`, see class
+    # `Ray`), then return the parameter values of the intersections
+    # (`t_min`, `t_max`).
+    if (t_min < t1) and (t_max > t0):
+        return t_min, t_max
+    return None
+
+
+def traversal_algorithm(ray: Ray, grid: Grid, t0, t1):
+    intersections = ray_grid_intersection(ray, grid, t0, t1)
+    if intersections is None:
+        return
+
+    dimensions = ray.dimensions
+
+    t_min, t_max = intersections
+
+    t_min = max(t_min, t0)
+    t_max = min(t_max, t1)
+    ray_start_point = ray.at_param(t_min)
+    ray_end_point = ray.at_param(t_max)
+
+    step = np.zeros(dimensions)
+    t_delta = np.zeros(dimensions)
+    t_max_i = np.zeros(dimensions)
+    current_voxel_indices = np.zeros(dimensions, int)
+    end_voxel_indices = np.zeros(dimensions, int)
+
+    # Initialize the parameters of the traversal for each dimension.
+    for i in range(dimensions):
+        # One is subtracted from the current index for zero-indexing
+        current_voxel_indices[i] = max(1, math.ceil((ray_start_point[i] - grid.min_bound[i])) / grid.voxel_size[i])
+        end_voxel_indices[i] = max(1, math.ceil((ray_end_point[i] - grid.min_bound[i])) / grid.voxel_size[i])
+
+        if ray.direction[i] > 0:
+            step[i] = 1
+            t_delta[i] = grid.voxel_size[i] / ray.direction[i]
+            t_max_i[i] = t_min + (grid.min_bound[i] + (current_voxel_indices[i] * grid.voxel_size[i]) - ray_start_point[i]) / ray.direction[i]
+
+        elif ray.direction[i] < 0:
+            step[i] = -1
+            t_delta[i] = grid.voxel_size[i] / (-ray.direction[i])
+            prev_voxel_index_i = current_voxel_indices[i] - 1
+            t_max_i[i] = t_min + (grid.min_bound[i] + (prev_voxel_index_i * grid.voxel_size[i]) - ray_start_point[i]) / ray.direction[i]
+
+        else:
             step[i] = 0
-            t_max[i] = float("inf")
-            t_delta[i] = float("inf")
+            t_delta[i] = t_max
+            t_max_i[i] = t_max
 
-        else:
-            if direction[i] > 0:
-                step[i] = 1
-                next_index_crossover = int(np.max([1, np.ceil(relative_origin[i])]))
-                current_index[i] = next_index_crossover - 1
+    # Adjust voxel indices for zero indexing.
+    current_voxel_indices -= 1
+    end_voxel_indices -= 1
 
-                # If the relative origin is equal to an index value,
-                # then move to the next index to keep from counting the
-                # same square twice.
-                if next_index_crossover == relative_origin[i]:
-                    next_index_crossover += step[i]
+    # Yield the indices of the first voxel.
+    yield tuple(current_voxel_indices.tolist())
 
-            else: # (direction[i] < 0, but not == 0)
-                step[i] = -1
-                next_index_crossover = int(np.min([grid_shape[i] - 1, np.floor(relative_origin[i])]))
-                current_index[i] = next_index_crossover
+    # Iterate until all current indices match the end indices.
+    while np.any(current_voxel_indices != end_voxel_indices):
+        # Find the minimum value of `t_max_i`. The dimension(s) where
+        # this occurs is (or are) the next voxel index (or indices) to
+        # increment.
+        min_t_max = np.min(t_max_i)
+        indices_to_increment = np.argwhere(t_max_i == min_t_max)[0]
 
-            t_max[i] = (next_index_crossover - relative_origin[i]) / direction[i]
-            t_delta[i] = step[i] / direction[i]
-            # current_index[i] = next_index_crossover - step[i]
-
-    yield tuple(current_index.tolist())  # Yield the first point.
-
-    # While the ray is still in the grid and we have not reached the
-    # goal, then keep producing coordinates of voxels.
-    while True:
-        min_t_max = t_max.min()
-        if min_t_max > t_final:
-            return  # We have reached the goal
-
-        next_axes = np.where(t_max == min_t_max)   # The next axes along which to increment our `current_index`
-
-        for i in next_axes:
-            t_max[i] += t_delta[i]
-            current_index[i] += step[i] # Increment to the next voxel.
-
-        if np.any(current_index < 0) or np.any(grid_shape <= current_index):
-            return  # We are outside the grid.
-
-        yield tuple(current_index.tolist())
+        for index in indices_to_increment:
+            current_voxel_indices[index] += step[index]
+            t_max_i[index] += t_delta[index]
+            yield tuple(current_voxel_indices.tolist())
 
 
-def fast_voxel_traversal_2d(
-        ray_origin: np.ndarray,
-        destination: np.ndarray,
-        grid_shape: tuple,
-        lower_grid_bound,
-        # upper_grid_bound
-) -> Generator[tuple[int, int]]:
-    """This method is included for reference and education..."""
-    # Assuming that the voxels have the size of units...
-    # Assuming the two-dimensional case
-    # TODO: Rearchitect to generalize for the n-dimensional case
+def traverse_between_points(start, end, grid_shape, grid_lower_bound=(0, 0), grid_upper_bound=None):
+    ray = Ray.from_endpoints(start, end)
 
-    upper_grid_bound = lower_grid_bound + grid_shape
+    # If `grid_upper_bound` is `None`, then assume that each voxel has a unit size.
+    if grid_upper_bound is None:
+        grid_upper_bound = np.array(grid_lower_bound) + grid_shape
 
-    # Parameterize our direction vector so that, when t == 1.0, we have reached our destination.
-    direction = destination - ray_origin
-    t_final = 1.0
+    grid = Grid(grid_lower_bound, grid_upper_bound, grid_shape)
 
-    # Find the origin of the ray with respect to the lower left of our grid.
-    relative_origin = ray_origin - lower_grid_bound
+    yield from traversal_algorithm(ray, grid, 0, 1)
 
-    # Calculate the "times" at which the ray first crosses each voxel index.
-    if direction[0] == 0:
-        # If the ray does not change in the Y direction, then check if
-        # the Y coordinate of the ray's origin (and therefore every
-        # other point along the ray) actually lies within the
-        # boundaries of the grid. If not, then we can end our algorithm
-        # early because the ray does not ever intersect the grid.
-        # Otherwise, set our current y index appropriately.
-        if (relative_origin[0] < 0) or (relative_origin[0] > grid_shape[0]):  # If outside the boundaries
-            return # Stop
 
-        y = int(np.floor(relative_origin[0]))
+def test_traversal_alg():
+    ray = Ray([6, 2.9], [-6, -2.4])
+    grid = Grid([0, 0], [5, 5], [5, 5])
+    t0 = 0
+    t1 = 1
 
-        step_y = 0
-        t_max_y = float("inf")
-        t_delta_y = float("inf")
-
-    else:
-        if direction[0] > 0:
-            step_y = 1
-            next_y_index = int(np.max([1, np.ceil(relative_origin[0])]))
-
-        else:   # (direction[0] < 0, but not == 0)
-            step_y = -1
-            next_y_index = int(np.min([grid_shape[0] - 1, np.floor(relative_origin[0])]))
-
-        # [Check comment] If the relative origin is equal to an index value, then move to the next index.
-        if next_y_index == relative_origin[0]:
-            next_y_index += step_y
-
-        t_max_y = (next_y_index - relative_origin[0]) / direction[0]
-        t_delta_y = 1.0 / direction[0]
-        y = next_y_index - step_y
-
-    if direction[1] == 0:
-        if (relative_origin[1] < 0) or (relative_origin[1] > grid_shape[1]):
-            return
-
-        x = int(np.floor(relative_origin[1]))
-
-        step_x = 0
-        t_max_x = float("inf")
-        t_delta_x = float("inf")
-
-    else:
-        if direction[1] > 0:
-            step_x = 1
-            next_x_index = int(np.max([1, np.ceil(relative_origin[1])]))
-        else:   # (direction[1] < 0, but not == 0)
-            step_x = -1
-            next_x_index = int(np.min([grid_shape[1] - 1, np.floor(relative_origin[1])]))
-
-        if next_x_index == relative_origin[1]:
-            next_x_index += step_x
-
-        t_max_x = (next_x_index - relative_origin[1]) / direction[1]
-        t_delta_x = 1.0 / direction[1]
-        x = next_x_index - step_x
-
-    yield y, x  # Yield the first point.
-
-    # While the ray is still in the grid and we have not reached the goal...
-    while ((t_max_x < upper_grid_bound[1]) and      # This condition appears to be incorrect. Time != space...
-           (t_max_y < upper_grid_bound[0]) and
-           ((t_max_x <= t_final) or (t_max_y <= t_final))):
-
-        if t_max_x < t_max_y:
-            t_max_x += t_delta_x
-            x += step_x
-        elif t_max_y < t_max_x:
-            t_max_y += t_delta_y
-            y += step_y
-        else:
-            # In the case that we cross over a vertex, only include the
-            # diagonal voxels that intersect with the ray.
-            t_max_x += t_delta_x
-            t_max_y += t_delta_y
-            x += step_x
-            y += step_y
-
-        yield y, x
+    print(list(traversal_algorithm(ray, grid, t0, t1)))
+    print(list(traverse_between_points( (6, 2.9), (0.5, 0.5),(5, 5))))
 
 
 if __name__ == '__main__':
-    origin = [0, 3]
-    destination = [3, 0]
-    grid_shape = (7, 7)
-    # grid_lower_bound = [0, 0]
-
-    points = fast_voxel_traversal(origin, destination, grid_shape)
-
-    for point in points:
-        print(point, end=" ")
-    print()  # Newline
+    test_traversal_alg()

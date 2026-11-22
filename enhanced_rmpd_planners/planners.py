@@ -1,6 +1,6 @@
 import numpy as np
 from numpy.typing import ArrayLike
-from enhanced_rmpd_planners.voxel_traversal import fast_voxel_traversal
+from enhanced_rmpd_planners.voxel_traversal import traverse_between_points
 
 
 class RMPDPlanner:
@@ -48,7 +48,7 @@ class RMPDPlanner:
         raise NotImplementedError()
 
     def line_segment_in_collision(self, ps, pg) -> bool:
-        cells = fast_voxel_traversal(ps, pg, self.map_shape)
+        cells = traverse_between_points(ps, pg, self.map_shape)
 
         for cell in cells:
             if self.in_collision(cell):
@@ -87,8 +87,8 @@ class RMPDPlanner:
 
     ### Enhanced 1 ###
     def GetObstacleBoundaries(self, ps, pg) -> tuple | None:
-        forward_traversal = fast_voxel_traversal(ps, pg, self.map_shape)
-        reverse_traversal = fast_voxel_traversal(pg, ps, self.map_shape)
+        forward_traversal = traverse_between_points(ps, pg, self.map_shape)
+        reverse_traversal = traverse_between_points(pg, ps, self.map_shape)
 
         # Traverse forward first.
         for cell in forward_traversal:
@@ -156,7 +156,7 @@ class RMPDPlanner:
 
     ### Enhanced 3 ###
     def GetObstacleBoundaries3(self, ps, pg) -> tuple | None:
-        forward_traversal = fast_voxel_traversal(ps, pg, self.map_shape)
+        forward_traversal = traverse_between_points(ps, pg, self.map_shape)
 
         state = 0
         for cell in forward_traversal:
