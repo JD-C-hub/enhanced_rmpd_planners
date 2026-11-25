@@ -22,7 +22,8 @@ class RMPDPlanner:
             "rmpd": self.RMPD,
             "enhanced_rmpd": self.EnhancedRMPD,
             "enhanced_rmpd_2": self.EnhancedRMPD2,
-            "enhanced_rmpd_3": self.EnhancedRMPD3
+            "enhanced_rmpd_3": self.EnhancedRMPD3,
+            "enhanced_rmpd_4": self.EnhancedRMPD4
         }
 
     def GaussianFreeStateSampler(self, center, std_dev) -> np.ndarray | None:
@@ -85,7 +86,7 @@ class RMPDPlanner:
             theta.append(pg)
             return True
 
-    ### Enhanced 1 ###
+    ### Enhancement 1 ###
     def GetObstacleBoundaries(self, ps, pg) -> tuple | None:
         forward_traversal = traverse_between_points(ps, pg, self.map_shape)
         reverse_traversal = traverse_between_points(pg, ps, self.map_shape)
@@ -133,7 +134,7 @@ class RMPDPlanner:
             theta.append(pg)
             return True
 
-    ### Enhanced 2 ###
+    ### Enhancement 2 ###
     def EnhancedRMPD2(self, theta: list, ps: np.ndarray, pg: np.ndarray, current_depth=0) -> bool:
         if self.in_collision(ps) or self.in_collision(pg) or (current_depth >= self.max_recursion_depth):
             return False
@@ -154,7 +155,7 @@ class RMPDPlanner:
             theta.append(pg)
             return True
 
-    ### Enhanced 3 ###
+    ### Enhancement 3 ###
     def GetObstacleBoundaries3(self, ps, pg) -> tuple | None:
         forward_traversal = traverse_between_points(ps, pg, self.map_shape)
 
@@ -177,21 +178,42 @@ class RMPDPlanner:
         return None # No boundaries found.
 
     def EnhancedRMPD3(self, theta: list, ps: np.ndarray, pg: np.ndarray, current_depth=0) -> bool:
-            if self.in_collision(ps) or self.in_collision(pg) or (current_depth >= self.max_recursion_depth):
+        if self.in_collision(ps) or self.in_collision(pg) or (current_depth >= self.max_recursion_depth):
+            return False
+
+        boundaries = self.GetObstacleBoundaries3(ps, pg) # `None` if the line segment is not in collision
+        if boundaries is not None:
+            pb1 = np.array(boundaries[0])
+            pb2 = np.array(boundaries[1])
+            pm = (pb1 + pb2) / 2
+            sigma = np.linalg.norm(pb1 - pb2) * self.K  # Proportional to the boundaries of the obstacle
+            pf = self.GaussianFreeStateSampler(pm, sigma)
+
+            if pf is None:
                 return False
-    
-            boundaries = self.GetObstacleBoundaries3(ps, pg) # `None` if the line segment is not in collision
-            if boundaries is not None:
-                pb1 = np.array(boundaries[0])
-                pb2 = np.array(boundaries[1])
-                pm = (pb1 + pb2) / 2
-                sigma = np.linalg.norm(pb1 - pb2) * self.K  # Proportional to the boundaries of the obstacle
-                pf = self.GaussianFreeStateSampler(pm, sigma)
-    
-                if pf is None:
-                    return False
-    
-                return self.EnhancedRMPD(theta, ps, pf, current_depth + 1) and self.EnhancedRMPD(theta, pf, pg, current_depth + 1)
-            else:
-                theta.append(pg)
-                return True
+
+            return self.EnhancedRMPD(theta, ps, pf, current_depth + 1) and self.EnhancedRMPD(theta, pf, pg, current_depth + 1)
+        else:
+            theta.append(pg)
+            return True
+
+    ### Enhancement 4 ###
+    def EnhancedRMPD4(self, theta: list, ps: np.ndarray, pg: np.ndarray, current_depth=0) -> bool:
+        if self.in_collision(ps) or self.in_collision(pg) or (current_depth >= self.max_recursion_depth):
+            return False
+
+        boundaries = self.GetObstacleBoundaries3(ps, pg) # `None` if the line segment is not in collision
+        if boundaries is not None:
+            pb1 = np.array(boundaries[0])
+            pb2 = np.array(boundaries[1])
+            pm = (pb1 + pb2) / 2
+            sigma = np.linalg.norm(ps - pg) * self.K  # Proportional to the boundaries of the obstacle
+            pf = self.GaussianFreeStateSampler(pm, sigma)
+
+            if pf is None:
+                return False
+
+            return self.EnhancedRMPD(theta, ps, pf, current_depth + 1) and self.EnhancedRMPD(theta, pf, pg, current_depth + 1)
+        else:
+            theta.append(pg)
+            return True
