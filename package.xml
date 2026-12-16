@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>Implementation of the RMPD planner and enhancements</description>
   <maintainer email="jzdeckman@cpp.edu">Joshua Deckman</maintainer>
-  <license>Apache 2.0</license>
+  <license>MIT</license>
 
   <depend>numpy</depend>
 
