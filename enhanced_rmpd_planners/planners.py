@@ -26,6 +26,9 @@ class RMPDPlanner:
             "enhanced_rmpd_4": self.EnhancedRMPD4
         }
 
+    def in_collision(self, point: np.ndarray) -> bool:
+        raise NotImplementedError()
+    
     def GaussianFreeStateSampler(self, center, std_dev) -> np.ndarray | None:
         """
         :param center:
@@ -45,9 +48,6 @@ class RMPDPlanner:
             if not self.in_collision(current_point):
                 return current_point
 
-    def in_collision(self, point: np.ndarray) -> bool:
-        raise NotImplementedError()
-
     def line_segment_in_collision(self, ps, pg) -> bool:
         cells = traverse_between_points(ps, pg, self.map_shape)
 
@@ -56,7 +56,7 @@ class RMPDPlanner:
                 return True
         return False
 
-    def plan(self, ps: np.ndarray, pg: np.ndarray, algorithm: str):
+    def plan(self, ps: np.ndarray, pg: np.ndarray, algorithm: str) -> list[np.ndarray]:
         theta = [ps]
 
         success = self.algorithms[algorithm](theta, ps, pg)
